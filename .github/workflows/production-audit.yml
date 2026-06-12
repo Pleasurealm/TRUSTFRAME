@@ -1,0 +1,357 @@
+# =============================================================================
+#  TrustFrame — Production Security Audit Gate
+#  Runs trustframe-audit.sh on every push to main and on every PR targeting
+#  main or production. Blocks merges until ALL DNS, OAuth, TLS, env var, and
+#  security header checks pass.
+# =============================================================================
+
+name: Production Security Audit
+
+on:
+  push:
+    branches:
+      - main
+      - production
+  pull_request:
+    branches:
+      - main
+      - production
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# One concurrent audit per ref — cancel stale runs on new pushes
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read        # checkout
+  pull-requests: write  # post PR comments
+  statuses: write       # commit status updates
+
+env:
+  # ── Target domain ──────────────────────────────────────────────────────────
+  PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN || 'trustframe.io' }}
+  PRODUCTION_URL:    ${{ vars.PRODUCTION_URL    || 'https://trustframe.io' }}
+
+  # ── NextAuth ───────────────────────────────────────────────────────────────
+  NEXTAUTH_URL:    ${{ secrets.NEXTAUTH_URL }}
+  NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
+
+  # ── Supabase ───────────────────────────────────────────────────────────────
+  NEXT_PUBLIC_SUPABASE_URL:      ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+  SUPABASE_SERVICE_ROLE_KEY:     ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+  # ── OAuth providers ────────────────────────────────────────────────────────
+  GOOGLE_CLIENT_ID:     ${{ secrets.GOOGLE_CLIENT_ID }}
+  GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  GITHUB_ID:            ${{ secrets.TF_GITHUB_ID }}
+  GITHUB_SECRET:        ${{ secrets.TF_GITHUB_SECRET }}
+
+  # ── Runtime ────────────────────────────────────────────────────────────────
+  NODE_ENV: production
+
+jobs:
+  # ── Job 1: Run the security audit ─────────────────────────────────────────
+  security-audit:
+    name: Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    outputs:
+      audit_passed:   ${{ steps.run_audit.outputs.passed }}
+      pass_count:     ${{ steps.run_audit.outputs.pass_count }}
+      fail_count:     ${{ steps.run_audit.outputs.fail_count }}
+      warn_count:     ${{ steps.run_audit.outputs.warn_count }}
+      audit_log:      ${{ steps.run_audit.outputs.audit_log }}
+      audit_summary:  ${{ steps.run_audit.outputs.audit_summary }}
+
+    steps:
+      # ── 1. Checkout ──────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Install system deps ────────────────────────────────────────────
+      - name: Install audit dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            dnsutils \
+            curl \
+            jq \
+            openssl \
+            ca-certificates
+          echo "✓ Dependencies installed"
+
+      # ── 3. Make the script executable ────────────────────────────────────
+      - name: Prepare audit script
+        run: chmod +x scripts/trustframe-audit.sh
+
+      # ── 4. Run the audit, capture output ─────────────────────────────────
+      - name: Run production security audit
+        id: run_audit
+        shell: bash
+        run: |
+          set +e  # Don't exit on non-zero — we capture it
+
+          # Run audit and tee to a log file
+          scripts/trustframe-audit.sh \
+            --domain "$PRODUCTION_DOMAIN" \
+            --url    "$PRODUCTION_URL" \
+            2>&1 | tee /tmp/audit-full.log
+
+          AUDIT_EXIT=$?
+
+          # ── Parse counters from summary line ──────────────────────────────
+          PASS_COUNT=$(grep -oP '✓ Passed: \K[0-9]+' /tmp/audit-full.log || echo "0")
+          FAIL_COUNT=$(grep -oP '✗ Failed: \K[0-9]+' /tmp/audit-full.log || echo "0")
+          WARN_COUNT=$(grep -oP '⚠ Warnings: \K[0-9]+' /tmp/audit-full.log || echo "0")
+
+          # ── Strip ANSI colour codes from log for GitHub output ────────────
+          CLEAN_LOG=$(cat /tmp/audit-full.log | sed 's/\x1B\[[0-9;]*[mK]//g')
+
+          # ── Build a condensed Markdown summary ────────────────────────────
+          if [ "$AUDIT_EXIT" -eq 0 ]; then
+            PASSED="true"
+            STATUS_EMOJI="✅"
+            STATUS_LINE="All checks passed — safe to deploy."
+          else
+            PASSED="false"
+            STATUS_EMOJI="❌"
+            STATUS_LINE="${FAIL_COUNT} critical failure(s) must be resolved before merging."
+          fi
+
+          # Write summary to a temp file (avoids multiline env var quoting issues)
+          cat > /tmp/audit-summary.md << SUMMARY_EOF
+          ${STATUS_EMOJI} **TrustFrame Production Audit** — \`${PRODUCTION_DOMAIN}\`
+
+          | Metric | Count |
+          |--------|-------|
+          | ✅ Passed | ${PASS_COUNT} |
+          | ❌ Failed | ${FAIL_COUNT} |
+          | ⚠️ Warnings | ${WARN_COUNT} |
+
+          **${STATUS_LINE}**
+          SUMMARY_EOF
+
+          # ── Set step outputs ──────────────────────────────────────────────
+          echo "passed=${PASSED}"       >> "$GITHUB_OUTPUT"
+          echo "pass_count=${PASS_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "fail_count=${FAIL_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "warn_count=${WARN_COUNT}" >> "$GITHUB_OUTPUT"
+
+          # Multiline outputs use the EOF delimiter pattern
+          {
+            echo "audit_log<<AUDIT_EOF"
+            echo "$CLEAN_LOG" | tail -200   # last 200 lines to stay within limits
+            echo "AUDIT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "audit_summary<<SUMMARY_EOF"
+            cat /tmp/audit-summary.md
+            echo "SUMMARY_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          # Upload the full log as an artifact (no size limit)
+          echo "$CLEAN_LOG" > /tmp/audit-clean.log
+
+          exit $AUDIT_EXIT
+
+      # ── 5. Upload full audit log as downloadable artifact ────────────────
+      - name: Upload audit log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audit-log-${{ github.run_number }}
+          path: /tmp/audit-clean.log
+          retention-days: 30
+
+      # ── 6. Annotate failed checks as workflow errors ──────────────────────
+      - name: Annotate failures
+        if: failure()
+        run: |
+          # Extract failed check lines and emit GitHub workflow error annotations
+          grep -E '^\s+✗' /tmp/audit-full.log \
+            | sed 's/\x1B\[[0-9;]*[mK]//g' \
+            | sed 's/^\s*✗\s*//' \
+            | while IFS= read -r line; do
+                echo "::error title=Audit failure::${line}"
+              done
+          true
+
+  # ── Job 2: Post PR comment ────────────────────────────────────────────────
+  post-pr-comment:
+    name: Post PR Comment
+    runs-on: ubuntu-latest
+    needs: security-audit
+    if: always() && github.event_name == 'pull_request'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download audit log artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: audit-log-${{ github.run_number }}
+          path: /tmp/artifacts
+        continue-on-error: true
+
+      - name: Post audit summary as PR comment
+        uses: actions/github-script@v7
+        env:
+          AUDIT_PASSED:   ${{ needs.security-audit.outputs.audit_passed }}
+          PASS_COUNT:     ${{ needs.security-audit.outputs.pass_count }}
+          FAIL_COUNT:     ${{ needs.security-audit.outputs.fail_count }}
+          WARN_COUNT:     ${{ needs.security-audit.outputs.warn_count }}
+          AUDIT_SUMMARY:  ${{ needs.security-audit.outputs.audit_summary }}
+          AUDIT_LOG:      ${{ needs.security-audit.outputs.audit_log }}
+          PROD_DOMAIN:    ${{ env.PRODUCTION_DOMAIN }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+
+            const passed     = process.env.AUDIT_PASSED === 'true';
+            const passCount  = process.env.PASS_COUNT  || '0';
+            const failCount  = process.env.FAIL_COUNT  || '0';
+            const warnCount  = process.env.WARN_COUNT  || '0';
+            const domain     = process.env.PROD_DOMAIN || 'trustframe.io';
+            const runUrl     = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const sha        = context.payload.pull_request.head.sha.slice(0, 7);
+
+            // Try to read the full artifact log
+            let fullLog = '';
+            try {
+              fullLog = fs.readFileSync('/tmp/artifacts/audit-clean.log', 'utf8').trim();
+            } catch (_) {
+              fullLog = process.env.AUDIT_LOG || '(log not available)';
+            }
+
+            // Truncate log if too long for a GH comment (65k char limit)
+            const MAX_LOG = 30000;
+            const truncated = fullLog.length > MAX_LOG;
+            const logSnippet = truncated
+              ? fullLog.slice(0, MAX_LOG) + `\n\n… (truncated — [view full log](${runUrl}))`
+              : fullLog;
+
+            const statusHeader = passed
+              ? `## ✅ Production Audit Passed`
+              : `## ❌ Production Audit Failed — merge blocked`;
+
+            const statusBadge = passed
+              ? `> 🟢 **${failCount} failures · ${warnCount} warnings · ${passCount} checks passed**`
+              : `> 🔴 **${failCount} failures · ${warnCount} warnings · ${passCount} checks passed**`;
+
+            const mergeGate = passed
+              ? `\n> ✅ This PR passes all DNS, OAuth, TLS, environment variable, and security header requirements.\n`
+              : `\n> ❌ **This PR cannot merge until all ${failCount} failure(s) are resolved.**\n> Address each \`✗\` item below, then re-push to re-run the audit.\n`;
+
+            const sections = [
+              `<!-- trustframe-audit-comment -->`,
+              statusHeader,
+              ``,
+              `**Commit:** \`${sha}\` · **Domain:** \`${domain}\` · **[View full run](${runUrl})**`,
+              ``,
+              statusBadge,
+              mergeGate,
+              `---`,
+              ``,
+              `<details>`,
+              `<summary><strong>Full audit log</strong></summary>`,
+              ``,
+              '```',
+              logSnippet,
+              '```',
+              ``,
+              `</details>`,
+              ``,
+              `---`,
+              ``,
+              `<details>`,
+              `<summary><strong>What each section checks</strong></summary>`,
+              ``,
+              `| Section | Checks |`,
+              `|---------|--------|`,
+              `| **DNS** | Netlify NS delegation, multi-resolver propagation, TTL, CAA records, www redirect |`,
+              `| **TLS** | Certificate validity, expiry (days), SAN match, HSTS preload status |`,
+              `| **OAuth redirect URIs** | \`NEXTAUTH_URL\` matches production, callback endpoints reachable, no dev/staging URLs in env files, Supabase redirect config |`,
+              `| **Environment variables** | All required vars present, \`NEXTAUTH_SECRET\` entropy (≥64 chars), \`NODE_ENV=production\`, Supabase URL format, service role key not exposed as \`NEXT_PUBLIC_\` |`,
+              `| **Security headers** | HSTS, X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP depth (no unsafe-inline/eval/wildcards), HTTP→HTTPS redirect |`,
+              `| **Netlify config** | \`netlify.toml\` presence, \`[[headers]]\` block, Next.js security header config, service role key exposure check |`,
+              ``,
+              `</details>`,
+              ``,
+              `*Posted by TrustFrame Audit Bot · ${new Date().toUTCString()}*`,
+            ].join('\n');
+
+            // Find an existing comment from a previous run and update it,
+            // or create a new one — avoids spamming the PR thread
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo:  context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+            });
+
+            const existing = comments.find(c =>
+              c.body && c.body.includes('<!-- trustframe-audit-comment -->')
+            );
+
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                comment_id: existing.id,
+                body: sections,
+              });
+              core.info(`Updated existing audit comment #${existing.id}`);
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo:  context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                body: sections,
+              });
+              core.info('Created new audit comment');
+            }
+
+  # ── Job 3: Update commit status ──────────────────────────────────────────
+  commit-status:
+    name: Update Commit Status
+    runs-on: ubuntu-latest
+    needs: security-audit
+    if: always()
+
+    steps:
+      - name: Set commit status
+        uses: actions/github-script@v7
+        env:
+          AUDIT_PASSED: ${{ needs.security-audit.outputs.audit_passed }}
+          FAIL_COUNT:   ${{ needs.security-audit.outputs.fail_count }}
+          WARN_COUNT:   ${{ needs.security-audit.outputs.warn_count }}
+          PASS_COUNT:   ${{ needs.security-audit.outputs.pass_count }}
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+            const passed   = process.env.AUDIT_PASSED === 'true';
+            const failures = process.env.FAIL_COUNT || '?';
+            const warnings = process.env.WARN_COUNT || '?';
+            const passing  = process.env.PASS_COUNT || '?';
+
+            const sha = context.eventName === 'pull_request'
+              ? context.payload.pull_request.head.sha
+              : context.sha;
+
+            await github.rest.repos.createCommitStatus({
+              owner:       context.repo.owner,
+              repo:        context.repo.repo,
+              sha,
+              state:       passed ? 'success' : 'failure',
+              context:     'TrustFrame / Production Audit',
+              description: passed
+                ? `${passing} checks passed, ${warnings} warnings`
+                : `${failures} failures — merge blocked`,
+              target_url:  `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`,
+            });
