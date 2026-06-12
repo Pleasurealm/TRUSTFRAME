@@ -16,7 +16,7 @@ BOLD='\033[1m'
 RESET='\033[0m'
 
 # ─── Config (override with flags or env vars) ─────────────────────────────────
-PRODUCTION_DOMAIN="${PRODUCTION_DOMAIN:-trustframe.io}"
+PRODUCTION_DOMAIN="${PRODUCTION_DOMAIN:-trustframe.art}"
 PRODUCTION_URL="${PRODUCTION_URL:-https://${PRODUCTION_DOMAIN}}"
 NETLIFY_NAMESERVERS=("dns1.p01.nsone.net" "dns2.p01.nsone.net" "dns3.p01.nsone.net" "dns4.p01.nsone.net")
 DNS_RESOLVERS=("8.8.8.8" "1.1.1.1" "208.67.222.222") # Google, Cloudflare, OpenDNS

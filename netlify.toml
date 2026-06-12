@@ -18,20 +18,20 @@
 
 # ── Force HTTPS ────────────────────────────────────────────────────────────
 [[redirects]]
-  from       = "http://trustframe.io/*"
-  to         = "https://trustframe.io/:splat"
+  from       = "http://trustframe.art/*"
+  to         = "https://trustframe.art/:splat"
   status     = 301
   force      = true
 
 [[redirects]]
-  from       = "http://www.trustframe.io/*"
-  to         = "https://trustframe.io/:splat"
+  from       = "http://www.trustframe.art/*"
+  to         = "https://trustframe.art/:splat"
   status     = 301
   force      = true
 
 [[redirects]]
-  from       = "https://www.trustframe.io/*"
-  to         = "https://trustframe.io/:splat"
+  from       = "https://www.trustframe.art/*"
+  to         = "https://trustframe.art/:splat"
   status     = 301
   force      = true
 
@@ -69,7 +69,7 @@
       style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;
       font-src 'self' https://fonts.gstatic.com;
       img-src 'self' data: blob: https://*.supabase.co;
-      connect-src 'self' https://*.supabase.co https://api.trustframe.io;
+      connect-src 'self' https://*.supabase.co https://api.trustframe.art;
       frame-ancestors 'none';
       upgrade-insecure-requests;
     """

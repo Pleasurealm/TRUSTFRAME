@@ -30,8 +30,8 @@ permissions:
 
 env:
   # ── Target domain ──────────────────────────────────────────────────────────
-  PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN || 'trustframe.io' }}
-  PRODUCTION_URL:    ${{ vars.PRODUCTION_URL    || 'https://trustframe.io' }}
+  PRODUCTION_DOMAIN: ${{ vars.PRODUCTION_DOMAIN || 'trustframe.art' }}
+  PRODUCTION_URL:    ${{ vars.PRODUCTION_URL    || 'https://trustframe.art' }}
 
   # ── NextAuth ───────────────────────────────────────────────────────────────
   NEXTAUTH_URL:    ${{ secrets.NEXTAUTH_URL }}

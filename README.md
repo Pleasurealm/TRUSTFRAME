@@ -31,7 +31,7 @@ See [`.github/AUDIT_SECRETS.md`](.github/AUDIT_SECRETS.md) for the full list of 
 
 ```bash
 # Against production
-PRODUCTION_DOMAIN=trustframe.io ./scripts/trustframe-audit.sh
+PRODUCTION_DOMAIN=trustframe.art ./scripts/trustframe-audit.sh
 
 # Against a preview deploy
 ./scripts/trustframe-audit.sh --domain deploy-abc123--trustframe.netlify.app

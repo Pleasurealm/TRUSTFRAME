@@ -9,7 +9,7 @@ needs. Set them at: **GitHub → Pleasurealm/TRUSTFRAME → Settings → Secrets
 
 | Secret name | Value | Notes |
 |---|---|---|
-| `NEXTAUTH_URL` | `https://trustframe.io` | Must match production domain exactly |
+| `NEXTAUTH_URL` | `https://trustframe.art` | Must match production domain exactly |
 | `NEXTAUTH_SECRET` | `openssl rand -base64 48` output | Min 64 chars. Rotate before each production cut. |
 | `NEXT_PUBLIC_SUPABASE_URL` | `https://<project>.supabase.co` | From Supabase → Project Settings → API |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | `eyJ...` | Public anon key — safe to expose client-side |
@@ -31,8 +31,8 @@ Variables are non-sensitive and visible in logs — use them for configuration, 
 
 | Variable name | Value | Notes |
 |---|---|---|
-| `PRODUCTION_DOMAIN` | `trustframe.io` | Used as the audit target. Change if domain changes. |
-| `PRODUCTION_URL` | `https://trustframe.io` | Full URL including scheme |
+| `PRODUCTION_DOMAIN` | `trustframe.art` | Used as the audit target. Change if domain changes. |
+| `PRODUCTION_URL` | `https://trustframe.art` | Full URL including scheme |
 
 ---
 
@@ -69,10 +69,10 @@ Regenerate this value for every new production environment.
 These must be set in **Supabase → Authentication → URL Configuration** before the
 audit's OAuth callback reachability checks will pass:
 
-- **Site URL:** `https://trustframe.io`
+- **Site URL:** `https://trustframe.art`
 - **Redirect URLs:**
-  - `https://trustframe.io/api/auth/callback/supabase`
-  - `https://trustframe.io/**`
+  - `https://trustframe.art/api/auth/callback/supabase`
+  - `https://trustframe.art/**`
 
 Remove any `localhost` or `*.netlify.app` entries before the production DNS toggle.
 
@@ -82,8 +82,8 @@ Remove any `localhost` or `*.netlify.app` entries before the production DNS togg
 
 In **Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client IDs**:
 
-- **Authorised JavaScript origins:** `https://trustframe.io`
-- **Authorised redirect URIs:** `https://trustframe.io/api/auth/callback/google`
+- **Authorised JavaScript origins:** `https://trustframe.art`
+- **Authorised redirect URIs:** `https://trustframe.art/api/auth/callback/google`
 
 Remove `http://localhost:3000` and any staging/preview URLs.
 
@@ -93,5 +93,5 @@ Remove `http://localhost:3000` and any staging/preview URLs.
 
 In **GitHub → Settings → Developer settings → OAuth Apps → TrustFrame**:
 
-- **Homepage URL:** `https://trustframe.io`
-- **Authorisation callback URL:** `https://trustframe.io/api/auth/callback/github`
+- **Homepage URL:** `https://trustframe.art`
+- **Authorisation callback URL:** `https://trustframe.art/api/auth/callback/github`
